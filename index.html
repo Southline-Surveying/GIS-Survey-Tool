@@ -1,0 +1,1677 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Survey Points → KML/KMZ Converter</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/proj4js/2.9.0/proj4.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --blue: #2563eb;
+      --blue-dark: #1d4ed8;
+      --blue-light: #eff6ff;
+      --green: #16a34a;
+      --green-light: #f0fdf4;
+      --gray-50: #f8fafc;
+      --gray-100: #f1f5f9;
+      --gray-200: #e2e8f0;
+      --gray-300: #cbd5e1;
+      --gray-500: #64748b;
+      --gray-700: #334155;
+      --gray-900: #0f172a;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(0,0,0,.08), 0 2px 8px rgba(0,0,0,.06);
+      --shadow-lg: 0 4px 16px rgba(0,0,0,.10);
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: var(--gray-100);
+      color: var(--gray-900);
+      min-height: 100vh;
+      padding: 28px 16px 48px;
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    #app { max-width: 900px; margin: 0 auto; }
+
+    /* ── Header ── */
+    header {
+      text-align: center;
+      margin-bottom: 32px;
+    }
+    header h1 {
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--gray-900);
+      letter-spacing: -.4px;
+    }
+    header p { color: var(--gray-500); margin-top: 6px; font-size: 14px; }
+    .badge {
+      display: inline-block;
+      background: var(--blue-light);
+      color: var(--blue);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 20px;
+      margin-bottom: 10px;
+      letter-spacing: .4px;
+      text-transform: uppercase;
+    }
+
+    /* ── Card ── */
+    .card {
+      background: #fff;
+      border: 1px solid var(--gray-200);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 16px 22px;
+      border-bottom: 1px solid var(--gray-200);
+      background: var(--gray-50);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .card-header .step-num {
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      background: var(--blue);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .card-header h2 { font-size: 15px; font-weight: 600; color: var(--gray-900); }
+    .card-header p  { font-size: 12px; color: var(--gray-500); }
+    .card-body { padding: 22px; }
+
+    /* ── Drop Zone ── */
+    #drop-zone {
+      border: 2px dashed var(--gray-300);
+      border-radius: 8px;
+      padding: 40px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: all .18s;
+      background: var(--gray-50);
+    }
+    #drop-zone:hover, #drop-zone.drag-over {
+      border-color: var(--blue);
+      background: var(--blue-light);
+    }
+    #drop-zone svg { color: var(--gray-300); margin-bottom: 12px; }
+    #drop-zone:hover svg, #drop-zone.drag-over svg { color: var(--blue); }
+    #drop-zone h3 { font-size: 15px; font-weight: 600; color: var(--gray-700); }
+    #drop-zone p  { font-size: 13px; color: var(--gray-500); margin-top: 4px; }
+    #file-input { display: none; }
+
+    .file-loaded {
+      display: flex; align-items: center; gap: 10px;
+      padding: 12px 16px;
+      background: var(--green-light);
+      border: 1px solid #bbf7d0;
+      border-radius: 8px;
+      margin-top: 12px;
+    }
+    .file-loaded span { font-weight: 600; color: var(--green); font-size: 13px; }
+    .file-loaded .file-info { font-size: 12px; color: var(--gray-500); }
+    .file-loaded .clear-btn {
+      margin-left: auto; background: none; border: none; cursor: pointer;
+      color: var(--gray-500); font-size: 18px; line-height: 1; padding: 2px 4px;
+    }
+    .file-loaded .clear-btn:hover { color: #dc2626; }
+
+    /* ── Form Elements ── */
+    label { display: block; font-weight: 500; color: var(--gray-700); margin-bottom: 5px; font-size: 13px; }
+    .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    .form-group { margin-bottom: 16px; }
+    .form-group:last-child { margin-bottom: 0; }
+
+    select, input[type="text"], input[type="number"] {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid var(--gray-300);
+      border-radius: 6px;
+      font-size: 13px;
+      color: var(--gray-900);
+      background: #fff;
+      transition: border-color .15s, box-shadow .15s;
+    }
+    select:focus, input:focus {
+      outline: none;
+      border-color: var(--blue);
+      box-shadow: 0 0 0 3px rgba(37,99,235,.12);
+    }
+
+    /* ── CRS Search ── */
+    .crs-container { position: relative; }
+    #crs-search {
+      width: 100%;
+      padding: 8px 12px;
+      border: 1px solid var(--gray-300);
+      border-radius: 6px;
+      font-size: 13px;
+    }
+    #crs-search:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+    #crs-dropdown {
+      position: absolute; top: 100%; left: 0; right: 0;
+      background: #fff; border: 1px solid var(--gray-200);
+      border-top: none; border-radius: 0 0 6px 6px;
+      max-height: 240px; overflow-y: auto;
+      z-index: 100; box-shadow: var(--shadow-lg);
+      display: none;
+    }
+    #crs-dropdown.open { display: block; }
+    .crs-item {
+      padding: 9px 14px; cursor: pointer; border-bottom: 1px solid var(--gray-100);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .crs-item:last-child { border-bottom: none; }
+    .crs-item:hover, .crs-item.highlighted { background: var(--blue-light); }
+    .crs-item .crs-name  { font-size: 13px; color: var(--gray-900); font-weight: 500; }
+    .crs-item .crs-epsg  { font-size: 11px; color: var(--gray-500); background: var(--gray-100); padding: 2px 6px; border-radius: 4px; }
+    .crs-item .crs-group { font-size: 11px; color: var(--blue); }
+    .crs-selected-info {
+      margin-top: 8px; padding: 8px 12px;
+      background: var(--blue-light); border-radius: 6px;
+      font-size: 12px; color: var(--blue-dark);
+      display: none;
+    }
+    .crs-selected-info.show { display: block; }
+
+    /* ── Column Mapping ── */
+    .col-map-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+    .col-map-item label { font-size: 12px; }
+    .col-required { color: #dc2626; }
+
+    /* ── Preview Table ── */
+    .table-wrap { overflow-x: auto; border-radius: 6px; border: 1px solid var(--gray-200); }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    thead th {
+      background: var(--gray-50); padding: 8px 12px;
+      text-align: left; font-weight: 600; color: var(--gray-700);
+      border-bottom: 1px solid var(--gray-200); white-space: nowrap;
+    }
+    tbody td { padding: 7px 12px; border-bottom: 1px solid var(--gray-100); color: var(--gray-700); }
+    tbody tr:last-child td { border-bottom: none; }
+    tbody tr:hover td { background: var(--gray-50); }
+    .badge-col { background: var(--blue-light); color: var(--blue); font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px; }
+
+    /* ── Label Options ── */
+    .label-opts { display: flex; gap: 20px; flex-wrap: wrap; }
+    .check-group {
+      display: flex; align-items: center; gap: 8px;
+      padding: 10px 16px;
+      border: 1.5px solid var(--gray-200); border-radius: 8px;
+      cursor: pointer; transition: all .15s; user-select: none;
+    }
+    .check-group:hover { border-color: var(--blue); background: var(--blue-light); }
+    .check-group input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--blue); cursor: pointer; }
+    .check-group span { font-size: 13px; font-weight: 500; color: var(--gray-700); }
+    .check-group.checked { border-color: var(--blue); background: var(--blue-light); }
+    .check-group.checked span { color: var(--blue-dark); }
+
+    /* ── Icon Color ── */
+    .icon-swatches { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+    .swatch {
+      width: 30px; height: 30px; border-radius: 50%;
+      cursor: pointer; border: 3px solid transparent;
+      transition: border-color .15s;
+    }
+    .swatch.selected, .swatch:hover { border-color: var(--gray-700); }
+    .swatch[data-color="red"]    { background: #ef4444; }
+    .swatch[data-color="yellow"] { background: #eab308; }
+    .swatch[data-color="green"]  { background: #22c55e; }
+    .swatch[data-color="blue"]   { background: #3b82f6; }
+    .swatch[data-color="white"]  { background: #f8fafc; border-color: var(--gray-300); }
+    .swatch[data-color="pink"]   { background: #ec4899; }
+
+    /* ── Buttons ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 10px 20px; border-radius: 7px;
+      font-size: 13px; font-weight: 600; cursor: pointer;
+      border: none; transition: all .15s; text-decoration: none;
+    }
+    .btn-primary { background: var(--blue); color: #fff; }
+    .btn-primary:hover { background: var(--blue-dark); }
+    .btn-primary:disabled { background: var(--gray-300); cursor: not-allowed; }
+    .btn-success { background: var(--green); color: #fff; }
+    .btn-success:hover { background: #15803d; }
+    .btn-outline {
+      background: #fff; color: var(--blue);
+      border: 1.5px solid var(--blue);
+    }
+    .btn-outline:hover { background: var(--blue-light); }
+    .btn-outline:disabled { border-color: var(--gray-300); color: var(--gray-300); cursor: not-allowed; }
+    .btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
+
+    /* ── Status/Alert ── */
+    .alert {
+      padding: 12px 16px; border-radius: 8px;
+      font-size: 13px; display: flex; align-items: flex-start; gap: 10px;
+      margin-top: 14px;
+    }
+    .alert-error { background: #fef2f2; border: 1px solid #fecaca; color: #dc2626; }
+    .alert-success { background: var(--green-light); border: 1px solid #bbf7d0; color: var(--green); }
+    .alert-info { background: var(--blue-light); border: 1px solid #bfdbfe; color: var(--blue-dark); }
+
+    /* ── Spinner ── */
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid rgba(255,255,255,.4);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin .7s linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Misc ── */
+    .row-count { font-size: 12px; color: var(--gray-500); margin-bottom: 10px; }
+    .section-hidden { display: none !important; }
+    .divider { border: none; border-top: 1px solid var(--gray-200); margin: 16px 0; }
+    .hint { font-size: 12px; color: var(--gray-500); margin-top: 4px; }
+    .coords-note { font-size: 12px; color: var(--gray-500); background: var(--gray-50); border-radius: 6px; padding: 10px 14px; margin-top: 12px; }
+
+    /* ── Header Toggle ── */
+    .header-toggle {
+      display: flex; gap: 0; margin-bottom: 18px;
+      border: 1.5px solid var(--gray-200); border-radius: 7px;
+      overflow: hidden; width: fit-content;
+    }
+    .header-toggle button {
+      padding: 8px 18px; border: none; cursor: pointer;
+      font-size: 13px; font-weight: 500; transition: all .15s;
+      background: #fff; color: var(--gray-500);
+    }
+    .header-toggle button:first-child { border-right: 1.5px solid var(--gray-200); }
+    .header-toggle button.active {
+      background: var(--blue); color: #fff; font-weight: 600;
+    }
+    .header-toggle button:hover:not(.active) { background: var(--gray-50); color: var(--gray-700); }
+    .col-map-hint {
+      font-size: 12px; color: var(--gray-500);
+      background: var(--blue-light); border-radius: 6px;
+      padding: 9px 14px; margin-bottom: 14px; line-height: 1.5;
+    }
+
+    /* ── Download Links ── */
+    .dl-links-wrap { margin-top: 16px; }
+    .dl-links-wrap p { font-size: 12px; color: var(--gray-500); margin-bottom: 8px; }
+    .dl-link {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 9px 18px; border-radius: 7px;
+      color: #fff; font-size: 13px; font-weight: 600;
+      text-decoration: none; margin: 4px 6px 4px 0;
+      transition: opacity .15s;
+    }
+    .dl-link:hover { opacity: .85; }
+    .dl-link.kmz { background: #16a34a; }
+    .dl-link.kml { background: #2563eb; }
+    .dl-link.csv { background: #7c3aed; }
+
+    @media (max-width: 600px) {
+      .form-row, .col-map-grid { grid-template-columns: 1fr; }
+      .label-opts { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="badge">Obi's GIS / Survey Tool</div>
+    <h1>Survey Points → KML/KMZ</h1>
+    <p>Convert survey coordinate files (CSV/TXT) to Google Earth KML or KMZ format</p>
+  </header>
+
+  <!-- ── Step 1: Upload ── -->
+  <div class="card">
+    <div class="card-header">
+      <div class="step-num">1</div>
+      <div>
+        <h2>Upload Your File</h2>
+        <p>CSV or TXT with Point ID, Northing, Easting, Elevation, Code, Description</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div id="drop-zone" onclick="document.getElementById('file-input').click()">
+        <svg width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0 3 3m-3-3-3 3M6.75 19.5a4.5 4.5 0 0 1-1.41-8.775 5.25 5.25 0 0 1 10.233-2.33 3 3 0 0 1 3.758 3.848A3.752 3.752 0 0 1 18 19.5H6.75Z"/>
+        </svg>
+        <h3>Drop your CSV or TXT file here</h3>
+        <p>or click to browse &mdash; comma, tab, semicolon, or pipe delimited</p>
+      </div>
+      <input type="file" id="file-input" accept=".csv,.txt,.tsv,.xyz">
+      <div id="file-status" class="section-hidden"></div>
+      <div id="parse-error" class="section-hidden"></div>
+    </div>
+  </div>
+
+  <!-- ── Step 2: Column Mapping ── -->
+  <div class="card section-hidden" id="col-map-card">
+    <div class="card-header">
+      <div class="step-num">2</div>
+      <div>
+        <h2>Column Mapping</h2>
+        <p>Confirm which columns contain your point data</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <label style="font-size:13px;font-weight:600;color:var(--gray-700);margin-bottom:8px;display:block;">Does your file have a header row?</label>
+      <div class="header-toggle">
+        <button id="btn-has-headers" class="active" onclick="setHeaderMode(true)">Yes — file has headers</button>
+        <button id="btn-no-headers"              onclick="setHeaderMode(false)">No — no headers</button>
+      </div>
+      <div id="col-map-hint" class="col-map-hint section-hidden"></div>
+      <div class="col-map-grid" id="col-map-grid"></div>
+      <div id="col-map-error" class="section-hidden"></div>
+    </div>
+  </div>
+
+  <!-- ── Step 3: Coordinate System ── -->
+  <div class="card section-hidden" id="crs-card">
+    <div class="card-header">
+      <div class="step-num">3</div>
+      <div>
+        <h2>Coordinate System</h2>
+        <p>Tell us what coordinate system your Northing/Easting values are in</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="form-group">
+        <label for="crs-search">Search by name or EPSG code (e.g. "Texas Central", "UTM 14", "32614")</label>
+        <div class="crs-container">
+          <input type="text" id="crs-search" placeholder="Start typing to search coordinate systems…" autocomplete="off">
+          <div id="crs-dropdown"></div>
+        </div>
+        <div id="crs-selected-info" class="crs-selected-info"></div>
+      </div>
+
+      <div class="form-row" style="margin-top:4px;">
+        <div class="form-group" style="margin-bottom:0">
+          <label>Units in your file</label>
+          <select id="units-select">
+            <option value="auto">Auto-detect from CRS</option>
+            <option value="m">Meters</option>
+            <option value="ft">Survey Feet (US)</option>
+            <option value="ift">International Feet</option>
+          </select>
+        </div>
+        <div class="form-group" style="margin-bottom:0">
+          <label>Elevation units</label>
+          <select id="elev-units">
+            <option value="m">Meters</option>
+            <option value="ft">Feet</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="coords-note" id="coords-note" style="display:none;">
+        ℹ️ <strong>Note:</strong> Your file's <strong>Easting</strong> = X (horizontal) and <strong>Northing</strong> = Y (vertical). Make sure your coordinate system matches the survey datum (e.g. NAD83-2011 State Plane Texas Central).
+      </div>
+
+      <details style="margin-top:14px;">
+        <summary style="font-size:12px;color:var(--gray-500);cursor:pointer;user-select:none;">▸ Paste a proj4 string manually (advanced / if EPSG lookup fails)</summary>
+        <div style="margin-top:10px;">
+          <label style="font-size:12px;">Paste proj4 string from <a href="https://epsg.io" target="_blank" style="color:var(--blue);">epsg.io</a> (e.g. <code>+proj=lcc +lat_0=… +datum=NAD83 …</code>)</label>
+          <div style="display:flex;gap:8px;margin-top:5px;">
+            <input type="text" id="manual-proj4" placeholder="+proj=lcc +lat_0=29.667 +lon_0=-100.333 …" style="flex:1;font-size:12px;font-family:monospace;">
+            <button class="btn btn-outline" onclick="applyManualProj4()" style="padding:8px 14px;font-size:12px;white-space:nowrap;">Apply</button>
+          </div>
+          <div id="manual-proj4-status" style="margin-top:6px;font-size:12px;"></div>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- ── Step 4: Label & Style ── -->
+  <div class="card section-hidden" id="style-card">
+    <div class="card-header">
+      <div class="step-num">4</div>
+      <div>
+        <h2>Point Labels &amp; Style</h2>
+        <p>Choose what text appears on each point in Google Earth</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="form-group">
+        <label>Show in point label (the text that floats above each pin)</label>
+        <div class="label-opts" id="label-opts">
+          <label class="check-group checked">
+            <input type="checkbox" id="lbl-id" checked> <span>Point ID</span>
+          </label>
+          <label class="check-group">
+            <input type="checkbox" id="lbl-code"> <span>Code</span>
+          </label>
+          <label class="check-group">
+            <input type="checkbox" id="lbl-desc"> <span>Description</span>
+          </label>
+        </div>
+        <p class="hint">Popup balloon always shows all fields. Label is the text pinned to the map.</p>
+      </div>
+      <hr class="divider">
+      <div class="form-group" style="margin-bottom:0">
+        <label>Pin color in Google Earth</label>
+        <div class="icon-swatches">
+          <div class="swatch selected" data-color="red"    title="Red"></div>
+          <div class="swatch"          data-color="yellow" title="Yellow"></div>
+          <div class="swatch"          data-color="green"  title="Green"></div>
+          <div class="swatch"          data-color="blue"   title="Blue"></div>
+          <div class="swatch"          data-color="white"  title="White"></div>
+          <div class="swatch"          data-color="pink"   title="Pink"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Step 5: Preview & Convert ── -->
+  <div class="card section-hidden" id="preview-card">
+    <div class="card-header">
+      <div class="step-num">5</div>
+      <div>
+        <h2>Preview &amp; Convert</h2>
+        <p>Review your data, then convert and download</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <p class="row-count" id="row-count"></p>
+      <div class="table-wrap">
+        <table id="preview-table">
+          <thead id="preview-thead"></thead>
+          <tbody id="preview-tbody"></tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:20px;" class="btn-group">
+        <button class="btn btn-primary" id="btn-convert">
+          <svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/>
+          </svg>
+          Convert Coordinates
+        </button>
+      </div>
+      <div id="convert-status"></div>
+    </div>
+  </div>
+
+  <!-- ── Step 6: Download ── -->
+  <div class="card section-hidden" id="download-card">
+    <div class="card-header">
+      <div class="step-num">6</div>
+      <div>
+        <h2>Download</h2>
+        <p>Your points have been converted to WGS84. Download below.</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div id="converted-summary" style="margin-bottom:16px;"></div>
+
+      <div class="table-wrap" style="margin-bottom:20px;">
+        <table id="result-table">
+          <thead id="result-thead"></thead>
+          <tbody id="result-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="btn-group">
+        <button class="btn btn-primary" id="btn-kmz">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+          </svg>
+          Generate KMZ (Google Earth)
+        </button>
+        <button class="btn btn-outline" id="btn-kml">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+          </svg>
+          Generate KML
+        </button>
+        <button class="btn btn-outline" id="btn-csv-out">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/>
+          </svg>
+          Generate CSV (with Lat/Lon)
+        </button>
+      </div>
+
+      <!-- Persistent save links appear here after generation -->
+      <div class="dl-links-wrap section-hidden" id="dl-links-wrap">
+        <p>⬇ Click a link below to save your file — or right-click → <strong>Save Link As</strong> if your browser doesn't auto-download:</p>
+        <div id="download-links"></div>
+      </div>
+      <p class="hint" style="margin-top:10px;">KMZ is recommended — it opens directly in Google Earth. KML is plain text XML you can inspect or edit.</p>
+    </div>
+  </div>
+
+</div><!-- /#app -->
+
+<script>
+// ═══════════════════════════════════════════════════════════════════
+//  COORDINATE SYSTEMS DATA
+// ═══════════════════════════════════════════════════════════════════
+
+const CRS_LIST = (() => {
+  const systems = [];
+
+  // UTM Zones - Northern Hemisphere (EPSG 32601-32660)
+  for (let z = 1; z <= 60; z++) {
+    systems.push({ name: `UTM Zone ${z}N (WGS84)`, epsg: 32600 + z, group: 'UTM North', search: `utm zone ${z} north utm${z}n` });
+  }
+  // UTM Zones - Southern Hemisphere (EPSG 32701-32760)
+  for (let z = 1; z <= 60; z++) {
+    systems.push({ name: `UTM Zone ${z}S (WGS84)`, epsg: 32700 + z, group: 'UTM South', search: `utm zone ${z} south utm${z}s` });
+  }
+
+  // US State Plane (NAD83-2011) — EPSG 6xxx codes (current standard)
+  const SP11 = [
+    ['Alabama East',              6355],  ['Alabama West',              6356],
+    ['Alaska Zone 1',             6394],  ['Alaska Zone 2',             6395],
+    ['Alaska Zone 3',             6396],  ['Alaska Zone 4',             6397],
+    ['Alaska Zone 5',             6398],  ['Alaska Zone 6',             6399],
+    ['Alaska Zone 7',             6400],  ['Alaska Zone 8',             6401],
+    ['Alaska Zone 9',             6402],  ['Alaska Zone 10',            6403],
+    ['Arizona East',              6404],  ['Arizona Central',           6405],
+    ['Arizona West',              6406],
+    ['Arkansas North',            6407],  ['Arkansas South',            6408],
+    ['California Zone 1',         6419],  ['California Zone 2',         6420],
+    ['California Zone 3',         6421],  ['California Zone 4',         6422],
+    ['California Zone 5',         6423],  ['California Zone 6',         6424],
+    ['Colorado North',            6425],  ['Colorado Central',          6426],
+    ['Colorado South',            6427],
+    ['Connecticut',               6428],
+    ['Delaware',                  6429],
+    ['Florida East',              6430],  ['Florida West',              6431],
+    ['Florida North',             6432],
+    ['Georgia East',              6445],  ['Georgia West',              6446],
+    ['Hawaii Zone 1',             6433],  ['Hawaii Zone 2',             6434],
+    ['Hawaii Zone 3',             6435],  ['Hawaii Zone 4',             6436],
+    ['Hawaii Zone 5',             6437],
+    ['Idaho East',                6447],  ['Idaho Central',             6448],
+    ['Idaho West',                6449],
+    ['Illinois East',             6450],  ['Illinois West',             6451],
+    ['Indiana East',              6452],  ['Indiana West',              6453],
+    ['Iowa North',                6454],  ['Iowa South',                6455],
+    ['Kansas North',              6456],  ['Kansas South',              6457],
+    ['Kentucky North',            6458],  ['Kentucky South',            6459],
+    ['Louisiana North',           6460],  ['Louisiana South',           6461],
+    ['Maine East',                6462],  ['Maine West',                6463],
+    ['Maryland',                  6464],
+    ['Massachusetts Mainland',    6490],  ['Massachusetts Island',      6491],
+    ['Michigan North',            6465],  ['Michigan Central',          6466],
+    ['Michigan South',            6467],
+    ['Minnesota North',           6468],  ['Minnesota Central',         6469],
+    ['Minnesota South',           6470],
+    ['Mississippi East',          6471],  ['Mississippi West',          6472],
+    ['Missouri East',             6473],  ['Missouri Central',          6474],
+    ['Missouri West',             6475],
+    ['Montana',                   6476],
+    ['Nebraska',                  6478],
+    ['Nevada East',               6479],  ['Nevada Central',            6480],
+    ['Nevada West',               6481],
+    ['New Hampshire',             6482],
+    ['New Jersey',                6483],
+    ['New Mexico East',           6484],  ['New Mexico Central',        6485],
+    ['New Mexico West',           6486],
+    ['New York East',             6487],  ['New York Central',          6488],
+    ['New York West',             6489],  ['New York Long Island',      6492],
+    ['North Carolina',            6493],
+    ['North Dakota North',        6494],  ['North Dakota South',        6495],
+    ['Ohio North',                6496],  ['Ohio South',                6497],
+    ['Oklahoma North',            6498],  ['Oklahoma South',            6499],
+    ['Oregon North',              6500],  ['Oregon South',              6501],
+    ['Pennsylvania North',        6502],  ['Pennsylvania South',        6503],
+    ['Rhode Island',              6504],
+    ['South Carolina',            6505],
+    ['South Dakota North',        6506],  ['South Dakota South',        6507],
+    ['Tennessee',                 6508],
+    ['Texas North',               6575],  ['Texas North Central',       6576],
+    ['Texas Central',             6578],  ['Texas South Central',       6579],
+    ['Texas South',               6580],
+    ['Utah North',                6509],  ['Utah Central',              6510],
+    ['Utah South',                6511],
+    ['Vermont',                   6512],
+    ['Virginia North',            6513],  ['Virginia South',            6514],
+    ['Washington North',          6515],  ['Washington South',          6516],
+    ['West Virginia North',       6517],  ['West Virginia South',       6518],
+    ['Wisconsin North',           6519],  ['Wisconsin Central',         6520],
+    ['Wisconsin South',           6521],
+    ['Wyoming East',              6522],  ['Wyoming East Central',      6523],
+    ['Wyoming West Central',      6524],  ['Wyoming West',              6525],
+    ['Puerto Rico',               6566],
+  ];
+  SP11.forEach(([name, epsg]) => {
+    systems.push({ name: `${name} (NAD83-2011)`, epsg, group: 'US State Plane NAD83-2011', search: `state plane ${name.toLowerCase()} sp nad83 nad83-2011 2011` });
+  });
+
+  // US State Plane (NAD27) — EPSG 26701-26798 range (partial)
+  const SP27 = [
+    ['Alabama East',       26729], ['Alabama West',     26730],
+    ['Arizona East',       26748], ['Arizona Central',  26749], ['Arizona West', 26750],
+    ['Arkansas North',     26751], ['Arkansas South',   26752],
+    ['California Zone 1',  26741], ['California Zone 2',26742], ['California Zone 3',26743],
+    ['California Zone 4',  26744], ['California Zone 5',26745], ['California Zone 6',26746],
+    ['Colorado North',     26753], ['Colorado Central', 26754], ['Colorado South', 26755],
+    ['Connecticut',        26756],
+    ['Florida East',       26758], ['Florida West',     26759], ['Florida North', 26760],
+    ['Georgia East',       26766], ['Georgia West',     26767],
+    ['Illinois East',      26771], ['Illinois West',    26772],
+    ['Indiana East',       26773], ['Indiana West',     26774],
+    ['Iowa North',         26775], ['Iowa South',       26776],
+    ['Kansas North',       26777], ['Kansas South',     26778],
+    ['Kentucky North',     26779], ['Kentucky South',   26780],
+    ['Louisiana North',    26781], ['Louisiana South',  26782],
+    ['Maryland',           26785],
+    ['Michigan North',     26811], ['Michigan Central', 26812], ['Michigan South',  26813],
+    ['Mississippi East',   26794], ['Mississippi West', 26795],
+    ['Missouri East',      26796], ['Missouri Central', 26797], ['Missouri West',   26798],
+    ['New Jersey',         26811],
+    ['New York East',      26815], ['New York Central', 26816], ['New York West',   26817],
+    ['North Carolina',     26819],
+    ['Ohio North',         26822], ['Ohio South',       26823],
+    ['Oklahoma North',     26824], ['Oklahoma South',   26825],
+    ['Oregon North',       26826], ['Oregon South',     26827],
+    ['Pennsylvania North', 26828], ['Pennsylvania South',26829],
+    ['South Carolina',     26833],
+    ['Tennessee',          26836],
+    ['Texas North',        26837], ['Texas North Central',26838],
+    ['Texas Central',      26839], ['Texas South Central',26840], ['Texas South', 26841],
+    ['Utah North',         26842], ['Utah Central',     26843], ['Utah South',   26844],
+    ['Virginia North',     26846], ['Virginia South',   26847],
+    ['Washington North',   26848], ['Washington South', 26849],
+    ['West Virginia North',26850], ['West Virginia South',26851],
+    ['Wyoming East',       26855], ['Wyoming East Central',26856],
+    ['Wyoming West Central',26857],['Wyoming West',     26858],
+  ];
+  SP27.forEach(([name, epsg]) => {
+    systems.push({ name: `${name} (NAD27)`, epsg, group: 'US State Plane NAD27', search: `state plane ${name.toLowerCase()} sp nad27` });
+  });
+
+  return systems;
+})();
+
+// ─── Hardcoded proj4 strings (works offline / file://) ───────────────────────
+// NAD83-2011 State Plane zones use the same projection parameters as NAD83.
+// proj4js treats NAD83 and NAD83(2011) as equivalent (sub-cm difference).
+const HARDCODED_PROJ4 = {
+  // ── Alabama
+  6355: '+proj=tmerc +lat_0=30 +lon_0=-85.8333333333333 +k=0.99996 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6356: '+proj=tmerc +lat_0=30 +lon_0=-87.5 +k=0.999933333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Alaska
+  6394: '+proj=omerc +lat_0=57 +lonc=-133.666666666667 +alpha=323.130102361111 +k=0.9999 +x_0=5000000 +y_0=-5000000 +no_uoff +datum=NAD83 +units=m +no_defs',
+  6395: '+proj=tmerc +lat_0=54 +lon_0=-142 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6396: '+proj=tmerc +lat_0=54 +lon_0=-146 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6397: '+proj=tmerc +lat_0=54 +lon_0=-150 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6398: '+proj=tmerc +lat_0=54 +lon_0=-154 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6399: '+proj=tmerc +lat_0=54 +lon_0=-158 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6400: '+proj=tmerc +lat_0=54 +lon_0=-162 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6401: '+proj=tmerc +lat_0=54 +lon_0=-166 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6402: '+proj=tmerc +lat_0=54 +lon_0=-170 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6403: '+proj=lcc +lat_0=51 +lon_0=-176 +lat_1=53.8333333333333 +lat_2=51.8333333333333 +x_0=1000000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Arizona
+  6404: '+proj=tmerc +lat_0=31 +lon_0=-110.166666666667 +k=0.9999 +x_0=213360 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6405: '+proj=tmerc +lat_0=31 +lon_0=-111.916666666667 +k=0.9999 +x_0=213360 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6406: '+proj=tmerc +lat_0=31 +lon_0=-113.75 +k=0.999933333 +x_0=213360 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Arkansas
+  6407: '+proj=lcc +lat_0=34.3333333333333 +lon_0=-92 +lat_1=36.2333333333333 +lat_2=34.9333333333333 +x_0=400000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6408: '+proj=lcc +lat_0=32.6666666666667 +lon_0=-92 +lat_1=34.7666666666667 +lat_2=33.3 +x_0=400000 +y_0=400000 +datum=NAD83 +units=m +no_defs',
+  // ── California
+  6419: '+proj=lcc +lat_0=39.3333333333333 +lon_0=-122 +lat_1=41.6666666666667 +lat_2=40 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  6420: '+proj=lcc +lat_0=37.6666666666667 +lon_0=-122 +lat_1=39.8333333333333 +lat_2=38.3333333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  6421: '+proj=lcc +lat_0=36.5 +lon_0=-120.5 +lat_1=38.4333333333333 +lat_2=37.0666666666667 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  6422: '+proj=lcc +lat_0=35.3333333333333 +lon_0=-119 +lat_1=37.25 +lat_2=36 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  6423: '+proj=lcc +lat_0=33.5 +lon_0=-118 +lat_1=35.4666666666667 +lat_2=34.0333333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  6424: '+proj=lcc +lat_0=32.1666666666667 +lon_0=-116.25 +lat_1=33.8833333333333 +lat_2=32.7833333333333 +x_0=2000000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  // ── Colorado (us-ft)
+  6425: '+proj=lcc +lat_0=39.3333333333333 +lon_0=-105.5 +lat_1=41.5 +lat_2=39.7166666666667 +x_0=914401.8289 +y_0=304800.6096 +datum=NAD83 +units=us-ft +no_defs',
+  6426: '+proj=lcc +lat_0=37.8333333333333 +lon_0=-105.5 +lat_1=40.75 +lat_2=39.75 +x_0=914401.8289 +y_0=304800.6096 +datum=NAD83 +units=us-ft +no_defs',
+  6427: '+proj=lcc +lat_0=36.6666666666667 +lon_0=-105.5 +lat_1=38.4333333333333 +lat_2=37.2333333333333 +x_0=914401.8289 +y_0=304800.6096 +datum=NAD83 +units=us-ft +no_defs',
+  // ── Connecticut (us-ft)
+  6428: '+proj=lcc +lat_0=40.8333333333333 +lon_0=-72.75 +lat_1=41.8666666666667 +lat_2=41.2 +x_0=304800.6096 +y_0=152400.3048 +datum=NAD83 +units=us-ft +no_defs',
+  // ── Delaware
+  6429: '+proj=tmerc +lat_0=38 +lon_0=-75.4166666666667 +k=0.999995 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Florida
+  6430: '+proj=tmerc +lat_0=24.3333333333333 +lon_0=-81 +k=0.999941177 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6431: '+proj=tmerc +lat_0=24.3333333333333 +lon_0=-82 +k=0.999941177 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6432: '+proj=lcc +lat_0=29 +lon_0=-84.5 +lat_1=30.75 +lat_2=29.5833333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Georgia
+  6445: '+proj=tmerc +lat_0=30 +lon_0=-82.1666666666667 +k=0.9999 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6446: '+proj=tmerc +lat_0=30 +lon_0=-84.1666666666667 +k=0.9999 +x_0=700000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Hawaii
+  6433: '+proj=tmerc +lat_0=18.8333333333333 +lon_0=-155.5 +k=0.999966667 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6434: '+proj=tmerc +lat_0=20.3333333333333 +lon_0=-156.666666666667 +k=0.999966667 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6435: '+proj=tmerc +lat_0=21.1666666666667 +lon_0=-158 +k=0.99999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6436: '+proj=tmerc +lat_0=21.8333333333333 +lon_0=-159.5 +k=0.99999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6437: '+proj=tmerc +lat_0=21.6666666666667 +lon_0=-160.166666666667 +k=1 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Idaho
+  6447: '+proj=tmerc +lat_0=41.6666666666667 +lon_0=-112.166666666667 +k=0.999947368 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6448: '+proj=tmerc +lat_0=41.6666666666667 +lon_0=-114 +k=0.999947368 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6449: '+proj=tmerc +lat_0=41.6666666666667 +lon_0=-115.75 +k=0.999933333 +x_0=800000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Illinois
+  6450: '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-88.3333333333333 +k=0.999975 +x_0=300000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6451: '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-90.1666666666667 +k=0.999941177 +x_0=700000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Indiana
+  6452: '+proj=tmerc +lat_0=37.5 +lon_0=-85.6666666666667 +k=0.999966667 +x_0=100000 +y_0=250000 +datum=NAD83 +units=m +no_defs',
+  6453: '+proj=tmerc +lat_0=37.5 +lon_0=-87.0833333333333 +k=0.999966667 +x_0=900000 +y_0=250000 +datum=NAD83 +units=m +no_defs',
+  // ── Iowa
+  6454: '+proj=lcc +lat_0=41.5 +lon_0=-93.5 +lat_1=43.2666666666667 +lat_2=42.0666666666667 +x_0=1500000 +y_0=1000000 +datum=NAD83 +units=m +no_defs',
+  6455: '+proj=lcc +lat_0=40 +lon_0=-93.5 +lat_1=41.7833333333333 +lat_2=40.6166666666667 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Kansas
+  6456: '+proj=lcc +lat_0=38.3333333333333 +lon_0=-98 +lat_1=39.7833333333333 +lat_2=38.7166666666667 +x_0=400000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6457: '+proj=lcc +lat_0=36.6666666666667 +lon_0=-98.5 +lat_1=38.5666666666667 +lat_2=37.2666666666667 +x_0=400000 +y_0=400000 +datum=NAD83 +units=m +no_defs',
+  // ── Kentucky
+  6458: '+proj=lcc +lat_0=37.5 +lon_0=-84.25 +lat_1=37.9666666666667 +lat_2=38.9666666666667 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6459: '+proj=lcc +lat_0=36.3333333333333 +lon_0=-85.75 +lat_1=37.9333333333333 +lat_2=36.7333333333333 +x_0=500000 +y_0=500000 +datum=NAD83 +units=m +no_defs',
+  // ── Louisiana
+  6460: '+proj=lcc +lat_0=30.5 +lon_0=-92.5 +lat_1=32.6666666666667 +lat_2=31.1666666666667 +x_0=1000000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6461: '+proj=lcc +lat_0=28.5 +lon_0=-91.3333333333333 +lat_1=30.7 +lat_2=29.3 +x_0=1000000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Maine
+  6462: '+proj=tmerc +lat_0=43.6666666666667 +lon_0=-68.5 +k=0.9999 +x_0=300000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6463: '+proj=tmerc +lat_0=42.8333333333333 +lon_0=-70.1666666666667 +k=0.999966667 +x_0=900000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Maryland
+  6464: '+proj=lcc +lat_0=37.6666666666667 +lon_0=-77 +lat_1=39.45 +lat_2=38.3 +x_0=400000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Massachusetts
+  6490: '+proj=lcc +lat_0=41 +lon_0=-71.5 +lat_1=42.6833333333333 +lat_2=41.7166666666667 +x_0=200000 +y_0=750000 +datum=NAD83 +units=m +no_defs',
+  6491: '+proj=lcc +lat_0=41 +lon_0=-70.5 +lat_1=41.4833333333333 +lat_2=41.2833333333333 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Michigan
+  6465: '+proj=lcc +lat_0=44.7833333333333 +lon_0=-87 +lat_1=47.0833333333333 +lat_2=45.4833333333333 +x_0=8000000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6466: '+proj=lcc +lat_0=43.3166666666667 +lon_0=-84.3666666666667 +lat_1=45.7 +lat_2=44.1833333333333 +x_0=6000000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6467: '+proj=lcc +lat_0=41.5 +lon_0=-84.3666666666667 +lat_1=43.6666666666667 +lat_2=42.1 +x_0=4000000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Minnesota
+  6468: '+proj=lcc +lat_0=46.5 +lon_0=-93.1 +lat_1=48.6333333333333 +lat_2=47.0333333333333 +x_0=800000 +y_0=100000 +datum=NAD83 +units=m +no_defs',
+  6469: '+proj=lcc +lat_0=45 +lon_0=-94.25 +lat_1=47.05 +lat_2=45.6166666666667 +x_0=800000 +y_0=100000 +datum=NAD83 +units=m +no_defs',
+  6470: '+proj=lcc +lat_0=43 +lon_0=-94 +lat_1=45.2166666666667 +lat_2=43.7833333333333 +x_0=800000 +y_0=100000 +datum=NAD83 +units=m +no_defs',
+  // ── Mississippi
+  6471: '+proj=tmerc +lat_0=29.5 +lon_0=-88.8333333333333 +k=0.99995 +x_0=300000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6472: '+proj=tmerc +lat_0=29.5 +lon_0=-90.3333333333333 +k=0.99995 +x_0=700000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Missouri
+  6473: '+proj=tmerc +lat_0=35.8333333333333 +lon_0=-90.5 +k=0.999933333 +x_0=250000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6474: '+proj=tmerc +lat_0=35.8333333333333 +lon_0=-92.5 +k=0.999933333 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6475: '+proj=tmerc +lat_0=36.1666666666667 +lon_0=-94.5 +k=0.999941177 +x_0=850000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Montana
+  6476: '+proj=lcc +lat_0=44.25 +lon_0=-109.5 +lat_1=49 +lat_2=45 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Nebraska
+  6478: '+proj=lcc +lat_0=39.8333333333333 +lon_0=-100 +lat_1=43 +lat_2=40 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Nevada
+  6479: '+proj=tmerc +lat_0=34.75 +lon_0=-115.583333333333 +k=0.9999 +x_0=200000 +y_0=8000000 +datum=NAD83 +units=m +no_defs',
+  6480: '+proj=tmerc +lat_0=34.75 +lon_0=-116.666666666667 +k=0.9999 +x_0=500000 +y_0=6000000 +datum=NAD83 +units=m +no_defs',
+  6481: '+proj=tmerc +lat_0=34.75 +lon_0=-118.583333333333 +k=0.9999 +x_0=800000 +y_0=4000000 +datum=NAD83 +units=m +no_defs',
+  // ── New Hampshire
+  6482: '+proj=tmerc +lat_0=42.5 +lon_0=-71.6666666666667 +k=0.999966667 +x_0=300000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── New Jersey (us-ft)
+  6483: '+proj=tmerc +lat_0=38.8333333333333 +lon_0=-74.5 +k=0.9999 +x_0=150000 +y_0=0 +datum=NAD83 +units=us-ft +no_defs',
+  // ── New Mexico
+  6484: '+proj=tmerc +lat_0=31 +lon_0=-104.333333333333 +k=0.999909091 +x_0=165000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6485: '+proj=tmerc +lat_0=31 +lon_0=-106.25 +k=0.9999 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6486: '+proj=tmerc +lat_0=31 +lon_0=-107.833333333333 +k=0.999916667 +x_0=830000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── New York
+  6487: '+proj=tmerc +lat_0=38.8333333333333 +lon_0=-74.5 +k=0.9999 +x_0=150000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6488: '+proj=tmerc +lat_0=40 +lon_0=-76.5833333333333 +k=0.9999375 +x_0=250000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6489: '+proj=tmerc +lat_0=40 +lon_0=-78.5833333333333 +k=0.9999375 +x_0=350000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6492: '+proj=lcc +lat_0=40.1666666666667 +lon_0=-74 +lat_1=41.0333333333333 +lat_2=40.6666666666667 +x_0=300000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── North Carolina (us-ft)
+  6493: '+proj=lcc +lat_0=33.75 +lon_0=-79 +lat_1=36.1666666666667 +lat_2=34.3333333333333 +x_0=609601.22 +y_0=0 +datum=NAD83 +units=us-ft +no_defs',
+  // ── North Dakota
+  6494: '+proj=lcc +lat_0=47 +lon_0=-100.5 +lat_1=48.7333333333333 +lat_2=47.4333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6495: '+proj=lcc +lat_0=45.6666666666667 +lon_0=-100.5 +lat_1=47.4833333333333 +lat_2=46.1833333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Ohio
+  6496: '+proj=lcc +lat_0=39.6666666666667 +lon_0=-82.5 +lat_1=41.7 +lat_2=40.4333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6497: '+proj=lcc +lat_0=38 +lon_0=-82.5 +lat_1=40.0333333333333 +lat_2=38.7333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Oklahoma
+  6498: '+proj=lcc +lat_0=35 +lon_0=-98 +lat_1=36.7666666666667 +lat_2=35.5666666666667 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6499: '+proj=lcc +lat_0=33.3333333333333 +lon_0=-98 +lat_1=35.2333333333333 +lat_2=33.9333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Oregon
+  6500: '+proj=lcc +lat_0=43.6666666666667 +lon_0=-120.5 +lat_1=46 +lat_2=44.3333333333333 +x_0=2500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6501: '+proj=lcc +lat_0=41.6666666666667 +lon_0=-120.5 +lat_1=44 +lat_2=42.3333333333333 +x_0=1500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Pennsylvania
+  6502: '+proj=lcc +lat_0=40.1666666666667 +lon_0=-77.75 +lat_1=41.95 +lat_2=40.8833333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6503: '+proj=lcc +lat_0=39.3333333333333 +lon_0=-77.75 +lat_1=40.9666666666667 +lat_2=39.9333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Rhode Island
+  6504: '+proj=tmerc +lat_0=41.0833333333333 +lon_0=-71.5 +k=0.99999375 +x_0=100000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── South Carolina
+  6505: '+proj=lcc +lat_0=31.8333333333333 +lon_0=-81 +lat_1=34.8333333333333 +lat_2=32.5 +x_0=609600 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── South Dakota
+  6506: '+proj=lcc +lat_0=43.8333333333333 +lon_0=-100 +lat_1=45.6833333333333 +lat_2=44.4166666666667 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6507: '+proj=lcc +lat_0=42.3333333333333 +lon_0=-100.333333333333 +lat_1=44.4 +lat_2=42.8333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Tennessee
+  6508: '+proj=lcc +lat_0=34.3333333333333 +lon_0=-86 +lat_1=36.4166666666667 +lat_2=35.25 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Texas (all us-ft)
+  6575: '+proj=lcc +lat_0=34 +lon_0=-101.5 +lat_1=36.1833333333333 +lat_2=34.65 +x_0=200000 +y_0=1000000 +datum=NAD83 +units=us-ft +no_defs',
+  6576: '+proj=lcc +lat_0=31.6666666666667 +lon_0=-98.5 +lat_1=33.9666666666667 +lat_2=32.1333333333333 +x_0=600000 +y_0=2000000 +datum=NAD83 +units=us-ft +no_defs',
+  6578: '+proj=lcc +lat_0=29.6666666666667 +lon_0=-100.333333333333 +lat_1=31.8833333333333 +lat_2=30.1166666666667 +x_0=700000 +y_0=3000000 +datum=NAD83 +units=us-ft +no_defs',
+  6579: '+proj=lcc +lat_0=27.8333333333333 +lon_0=-99 +lat_1=30.2833333333333 +lat_2=28.3833333333333 +x_0=600000 +y_0=4000000 +datum=NAD83 +units=us-ft +no_defs',
+  6580: '+proj=lcc +lat_0=25.6666666666667 +lon_0=-98.5 +lat_1=27.8333333333333 +lat_2=26.1666666666667 +x_0=300000 +y_0=5000000 +datum=NAD83 +units=us-ft +no_defs',
+  // ── Utah
+  6509: '+proj=lcc +lat_0=40.3333333333333 +lon_0=-111.5 +lat_1=41.7833333333333 +lat_2=40.7166666666667 +x_0=500000 +y_0=1000000 +datum=NAD83 +units=m +no_defs',
+  6510: '+proj=lcc +lat_0=38.3333333333333 +lon_0=-111.5 +lat_1=40.65 +lat_2=39.0166666666667 +x_0=500000 +y_0=2000000 +datum=NAD83 +units=m +no_defs',
+  6511: '+proj=lcc +lat_0=36.6666666666667 +lon_0=-111.5 +lat_1=38.35 +lat_2=37.2166666666667 +x_0=500000 +y_0=3000000 +datum=NAD83 +units=m +no_defs',
+  // ── Vermont
+  6512: '+proj=tmerc +lat_0=42.5 +lon_0=-72.5 +k=0.999964286 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Virginia
+  6513: '+proj=lcc +lat_0=37.6666666666667 +lon_0=-78.5 +lat_1=39.2 +lat_2=38.0333333333333 +x_0=3500000 +y_0=2000000 +datum=NAD83 +units=m +no_defs',
+  6514: '+proj=lcc +lat_0=36.3333333333333 +lon_0=-78.5 +lat_1=37.9666666666667 +lat_2=36.7666666666667 +x_0=3500000 +y_0=1000000 +datum=NAD83 +units=m +no_defs',
+  // ── Washington
+  6515: '+proj=lcc +lat_0=47 +lon_0=-120.833333333333 +lat_1=48.7333333333333 +lat_2=47.5 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6516: '+proj=lcc +lat_0=45.3333333333333 +lon_0=-120.5 +lat_1=47.3333333333333 +lat_2=45.8333333333333 +x_0=500000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── West Virginia
+  6517: '+proj=lcc +lat_0=38.5 +lon_0=-79.5 +lat_1=40.25 +lat_2=39 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6518: '+proj=lcc +lat_0=37 +lon_0=-81 +lat_1=38.8833333333333 +lat_2=37.4833333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Wisconsin
+  6519: '+proj=lcc +lat_0=45.1666666666667 +lon_0=-90 +lat_1=46.7666666666667 +lat_2=45.5666666666667 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6520: '+proj=lcc +lat_0=43.8333333333333 +lon_0=-90 +lat_1=45.5 +lat_2=44.25 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6521: '+proj=lcc +lat_0=42 +lon_0=-90 +lat_1=44.0666666666667 +lat_2=42.7333333333333 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  // ── Wyoming
+  6522: '+proj=tmerc +lat_0=40.5 +lon_0=-105.166666666667 +k=0.9999375 +x_0=200000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6523: '+proj=tmerc +lat_0=40.5 +lon_0=-107.333333333333 +k=0.9999375 +x_0=400000 +y_0=100000 +datum=NAD83 +units=m +no_defs',
+  6524: '+proj=tmerc +lat_0=40.5 +lon_0=-108.75 +k=0.9999375 +x_0=600000 +y_0=0 +datum=NAD83 +units=m +no_defs',
+  6525: '+proj=tmerc +lat_0=40.5 +lon_0=-110.083333333333 +k=0.9999375 +x_0=800000 +y_0=100000 +datum=NAD83 +units=m +no_defs',
+  // ── Puerto Rico
+  6566: '+proj=lcc +lat_0=17.8333333333333 +lon_0=-66.4333333333333 +lat_1=18.4333333333333 +lat_2=18.0333333333333 +x_0=200000 +y_0=200000 +datum=NAD83 +units=m +no_defs',
+
+  // ── NAD27 State Plane
+  26729: '+proj=tmerc +lat_0=30 +lon_0=-85.8333333333333 +k=0.99996 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26730: '+proj=tmerc +lat_0=30 +lon_0=-87.5 +k=0.999933333 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26748: '+proj=tmerc +lat_0=31 +lon_0=-110.166666666667 +k=0.9999 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26749: '+proj=tmerc +lat_0=31 +lon_0=-111.916666666667 +k=0.9999 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26750: '+proj=tmerc +lat_0=31 +lon_0=-113.75 +k=0.999933333 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26751: '+proj=lcc +lat_0=34.3333333333333 +lon_0=-92 +lat_1=36.2333333333333 +lat_2=34.9333333333333 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26752: '+proj=lcc +lat_0=32.6666666666667 +lon_0=-92 +lat_1=34.7666666666667 +lat_2=33.3 +x_0=152400.3048 +y_0=152400.3048 +datum=NAD27 +units=us-ft +no_defs',
+  26741: '+proj=lcc +lat_0=39.3333333333333 +lon_0=-122 +lat_1=41.6666666666667 +lat_2=40 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26742: '+proj=lcc +lat_0=37.6666666666667 +lon_0=-122 +lat_1=39.8333333333333 +lat_2=38.3333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26743: '+proj=lcc +lat_0=36.5 +lon_0=-120.5 +lat_1=38.4333333333333 +lat_2=37.0666666666667 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26744: '+proj=lcc +lat_0=35.3333333333333 +lon_0=-119 +lat_1=37.25 +lat_2=36 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26745: '+proj=lcc +lat_0=33.5 +lon_0=-118 +lat_1=35.4666666666667 +lat_2=34.0333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26746: '+proj=lcc +lat_0=32.1666666666667 +lon_0=-116.25 +lat_1=33.8833333333333 +lat_2=32.7833333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26753: '+proj=lcc +lat_0=39.3333333333333 +lon_0=-105.5 +lat_1=41.5 +lat_2=39.7166666666667 +x_0=914401.8289 +y_0=304800.6096 +datum=NAD27 +units=us-ft +no_defs',
+  26754: '+proj=lcc +lat_0=37.8333333333333 +lon_0=-105.5 +lat_1=40.75 +lat_2=39.75 +x_0=914401.8289 +y_0=304800.6096 +datum=NAD27 +units=us-ft +no_defs',
+  26755: '+proj=lcc +lat_0=36.6666666666667 +lon_0=-105.5 +lat_1=38.4333333333333 +lat_2=37.2333333333333 +x_0=914401.8289 +y_0=304800.6096 +datum=NAD27 +units=us-ft +no_defs',
+  26756: '+proj=lcc +lat_0=40.8333333333333 +lon_0=-72.75 +lat_1=41.8666666666667 +lat_2=41.2 +x_0=182880.3658 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26758: '+proj=tmerc +lat_0=24.3333333333333 +lon_0=-81 +k=0.999941177 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26759: '+proj=tmerc +lat_0=24.3333333333333 +lon_0=-82 +k=0.999941177 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26760: '+proj=lcc +lat_0=29 +lon_0=-84.5 +lat_1=30.75 +lat_2=29.5833333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26766: '+proj=tmerc +lat_0=30 +lon_0=-82.1666666666667 +k=0.9999 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26767: '+proj=tmerc +lat_0=30 +lon_0=-84.1666666666667 +k=0.9999 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26771: '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-88.3333333333333 +k=0.999975 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26772: '+proj=tmerc +lat_0=36.6666666666667 +lon_0=-90.1666666666667 +k=0.999941177 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26773: '+proj=tmerc +lat_0=37.5 +lon_0=-85.6666666666667 +k=0.999966667 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26774: '+proj=tmerc +lat_0=37.5 +lon_0=-87.0833333333333 +k=0.999966667 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26775: '+proj=lcc +lat_0=41.5 +lon_0=-93.5 +lat_1=43.2666666666667 +lat_2=42.0666666666667 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26776: '+proj=lcc +lat_0=40 +lon_0=-93.5 +lat_1=41.7833333333333 +lat_2=40.6166666666667 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26777: '+proj=lcc +lat_0=38.3333333333333 +lon_0=-98 +lat_1=39.7833333333333 +lat_2=38.7166666666667 +x_0=400000 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26778: '+proj=lcc +lat_0=36.6666666666667 +lon_0=-98.5 +lat_1=38.5666666666667 +lat_2=37.2666666666667 +x_0=400000 +y_0=400000 +datum=NAD27 +units=us-ft +no_defs',
+  26779: '+proj=lcc +lat_0=37.5 +lon_0=-84.25 +lat_1=37.9666666666667 +lat_2=38.9666666666667 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26780: '+proj=lcc +lat_0=36.3333333333333 +lon_0=-85.75 +lat_1=37.9333333333333 +lat_2=36.7333333333333 +x_0=609601.2192 +y_0=609601.2192 +datum=NAD27 +units=us-ft +no_defs',
+  26781: '+proj=lcc +lat_0=30.5 +lon_0=-92.5 +lat_1=32.6666666666667 +lat_2=31.1666666666667 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26782: '+proj=lcc +lat_0=28.5 +lon_0=-91.3333333333333 +lat_1=30.7 +lat_2=29.3 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26785: '+proj=lcc +lat_0=37.6666666666667 +lon_0=-77 +lat_1=39.45 +lat_2=38.3 +x_0=243840.4877 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26794: '+proj=tmerc +lat_0=29.5 +lon_0=-88.8333333333333 +k=0.99995 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26795: '+proj=tmerc +lat_0=29.5 +lon_0=-90.3333333333333 +k=0.99995 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26796: '+proj=tmerc +lat_0=35.8333333333333 +lon_0=-90.5 +k=0.999933333 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26797: '+proj=tmerc +lat_0=35.8333333333333 +lon_0=-92.5 +k=0.999933333 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26798: '+proj=tmerc +lat_0=36.1666666666667 +lon_0=-94.5 +k=0.999941177 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26815: '+proj=tmerc +lat_0=38.8333333333333 +lon_0=-74.5 +k=0.9999 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26816: '+proj=tmerc +lat_0=40 +lon_0=-76.5833333333333 +k=0.9999375 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26817: '+proj=tmerc +lat_0=40 +lon_0=-78.5833333333333 +k=0.9999375 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26819: '+proj=lcc +lat_0=33.75 +lon_0=-79 +lat_1=36.1666666666667 +lat_2=34.3333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26822: '+proj=lcc +lat_0=39.6666666666667 +lon_0=-82.5 +lat_1=41.7 +lat_2=40.4333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26823: '+proj=lcc +lat_0=38 +lon_0=-82.5 +lat_1=40.0333333333333 +lat_2=38.7333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26824: '+proj=lcc +lat_0=35 +lon_0=-98 +lat_1=36.7666666666667 +lat_2=35.5666666666667 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26825: '+proj=lcc +lat_0=33.3333333333333 +lon_0=-98 +lat_1=35.2333333333333 +lat_2=33.9333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26826: '+proj=lcc +lat_0=43.6666666666667 +lon_0=-120.5 +lat_1=46 +lat_2=44.3333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26827: '+proj=lcc +lat_0=41.6666666666667 +lon_0=-120.5 +lat_1=44 +lat_2=42.3333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26828: '+proj=lcc +lat_0=40.1666666666667 +lon_0=-77.75 +lat_1=41.95 +lat_2=40.8833333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26829: '+proj=lcc +lat_0=39.3333333333333 +lon_0=-77.75 +lat_1=40.9666666666667 +lat_2=39.9333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26833: '+proj=lcc +lat_0=31.8333333333333 +lon_0=-81 +lat_1=34.8333333333333 +lat_2=32.5 +x_0=609600 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26836: '+proj=lcc +lat_0=34.3333333333333 +lon_0=-86 +lat_1=36.4166666666667 +lat_2=35.25 +x_0=609601.2192 +y_0=30480.06096 +datum=NAD27 +units=us-ft +no_defs',
+  26837: '+proj=lcc +lat_0=34 +lon_0=-101.5 +lat_1=36.1833333333333 +lat_2=34.65 +x_0=200000 +y_0=1000000 +datum=NAD27 +units=us-ft +no_defs',
+  26838: '+proj=lcc +lat_0=31.6666666666667 +lon_0=-98.5 +lat_1=33.9666666666667 +lat_2=32.1333333333333 +x_0=600000 +y_0=2000000 +datum=NAD27 +units=us-ft +no_defs',
+  26839: '+proj=lcc +lat_0=29.6666666666667 +lon_0=-100.333333333333 +lat_1=31.8833333333333 +lat_2=30.1166666666667 +x_0=700000 +y_0=3000000 +datum=NAD27 +units=us-ft +no_defs',
+  26840: '+proj=lcc +lat_0=27.8333333333333 +lon_0=-99 +lat_1=30.2833333333333 +lat_2=28.3833333333333 +x_0=600000 +y_0=4000000 +datum=NAD27 +units=us-ft +no_defs',
+  26841: '+proj=lcc +lat_0=25.6666666666667 +lon_0=-98.5 +lat_1=27.8333333333333 +lat_2=26.1666666666667 +x_0=300000 +y_0=5000000 +datum=NAD27 +units=us-ft +no_defs',
+  26842: '+proj=lcc +lat_0=40.3333333333333 +lon_0=-111.5 +lat_1=41.7833333333333 +lat_2=40.7166666666667 +x_0=152400.3048 +y_0=914401.8289 +datum=NAD27 +units=us-ft +no_defs',
+  26843: '+proj=lcc +lat_0=38.3333333333333 +lon_0=-111.5 +lat_1=40.65 +lat_2=39.0166666666667 +x_0=152400.3048 +y_0=1828803.6576 +datum=NAD27 +units=us-ft +no_defs',
+  26844: '+proj=lcc +lat_0=36.6666666666667 +lon_0=-111.5 +lat_1=38.35 +lat_2=37.2166666666667 +x_0=152400.3048 +y_0=2743205.4864 +datum=NAD27 +units=us-ft +no_defs',
+  26846: '+proj=lcc +lat_0=37.6666666666667 +lon_0=-78.5 +lat_1=39.2 +lat_2=38.0333333333333 +x_0=3500000 +y_0=2000000 +datum=NAD27 +units=us-ft +no_defs',
+  26847: '+proj=lcc +lat_0=36.3333333333333 +lon_0=-78.5 +lat_1=37.9666666666667 +lat_2=36.7666666666667 +x_0=3500000 +y_0=1000000 +datum=NAD27 +units=us-ft +no_defs',
+  26848: '+proj=lcc +lat_0=47 +lon_0=-120.833333333333 +lat_1=48.7333333333333 +lat_2=47.5 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26849: '+proj=lcc +lat_0=45.3333333333333 +lon_0=-120.5 +lat_1=47.3333333333333 +lat_2=45.8333333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26850: '+proj=lcc +lat_0=38.5 +lon_0=-79.5 +lat_1=40.25 +lat_2=39 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26851: '+proj=lcc +lat_0=37 +lon_0=-81 +lat_1=38.8833333333333 +lat_2=37.4833333333333 +x_0=609601.2192 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26855: '+proj=tmerc +lat_0=40.5 +lon_0=-105.166666666667 +k=0.9999375 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26856: '+proj=tmerc +lat_0=40.5 +lon_0=-107.333333333333 +k=0.9999375 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26857: '+proj=tmerc +lat_0=40.5 +lon_0=-108.75 +k=0.9999375 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+  26858: '+proj=tmerc +lat_0=40.5 +lon_0=-110.083333333333 +k=0.9999375 +x_0=152400.3048 +y_0=0 +datum=NAD27 +units=us-ft +no_defs',
+};
+
+// Proj4 definition cache
+const projCache = {};
+
+// UTM definitions built without network
+function getUTMProj4(epsg) {
+  if (epsg >= 32601 && epsg <= 32660) {
+    const zone = epsg - 32600;
+    return `+proj=utm +zone=${zone} +datum=WGS84 +units=m +no_defs`;
+  }
+  if (epsg >= 32701 && epsg <= 32760) {
+    const zone = epsg - 32700;
+    return `+proj=utm +zone=${zone} +south +datum=WGS84 +units=m +no_defs`;
+  }
+  return null;
+}
+
+async function getCRSDef(epsg) {
+  if (projCache[epsg]) return projCache[epsg];
+  // 1. UTM — built-in
+  const utm = getUTMProj4(epsg);
+  if (utm) { projCache[epsg] = utm; return utm; }
+  // 2. Hardcoded State Plane — works offline / file://
+  if (HARDCODED_PROJ4[epsg]) { projCache[epsg] = HARDCODED_PROJ4[epsg]; return HARDCODED_PROJ4[epsg]; }
+  // 3. Try epsg.io (requires internet; may be blocked on file://)
+  try {
+    const res = await fetch(`https://epsg.io/${epsg}.proj4`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const def = (await res.text()).trim();
+    if (!def || def.includes('<!')) throw new Error('Invalid response');
+    projCache[epsg] = def;
+    return def;
+  } catch {
+    throw new Error(`EPSG:${epsg} not found in local definitions and could not be loaded from epsg.io (this app may be running as a local file). Visit https://epsg.io/${epsg} and paste the proj4 string into the manual override field above.`);
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  CSV / TXT PARSING
+// ═══════════════════════════════════════════════════════════════════
+
+function detectDelimiter(text) {
+  const sample = text.split('\n').slice(0, 5).join('\n');
+  const counts = { ',': 0, '\t': 0, ';': 0, '|': 0 };
+  for (const ch of Object.keys(counts)) counts[ch] = (sample.match(new RegExp('\\' + (ch === '\t' ? 't' : ch), 'g')) || []).length;
+  counts['\t'] = (sample.match(/\t/g) || []).length;
+  return Object.entries(counts).sort((a,b) => b[1]-a[1])[0][0];
+}
+
+function parseCSV(text, hasHeaders = true) {
+  const delimiter = detectDelimiter(text);
+  const lines = text.split(/\r?\n/).filter(l => l.trim());
+  if (lines.length < (hasHeaders ? 2 : 1)) throw new Error('File must have at least one data row.');
+
+  let headers;
+  let dataStartIdx;
+
+  if (hasHeaders) {
+    headers = lines[0].split(delimiter).map(h => h.trim().replace(/^["']|["']$/g, ''));
+    dataStartIdx = 1;
+  } else {
+    // Generate numbered virtual headers: Column 1, Column 2, …
+    const firstRow = splitCSVLine(lines[0].trim(), delimiter);
+    headers = firstRow.map((_, i) => `Column ${i + 1}`);
+    dataStartIdx = 0;
+  }
+
+  const rows = [];
+  for (let i = dataStartIdx; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const vals = splitCSVLine(line, delimiter);
+    const row = {};
+    headers.forEach((h, idx) => { row[h] = (vals[idx] || '').trim().replace(/^["']|["']$/g, ''); });
+    rows.push(row);
+  }
+  return { headers, rows, delimiter, hasHeaders };
+}
+
+function splitCSVLine(line, delimiter) {
+  if (delimiter !== ',') return line.split(delimiter);
+  const result = []; let cur = ''; let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '"') { inQ = !inQ; }
+    else if (c === ',' && !inQ) { result.push(cur); cur = ''; }
+    else cur += c;
+  }
+  result.push(cur);
+  return result;
+}
+
+// Auto-detect column mapping
+function autoDetectColumns(headers) {
+  const mapping = { id: null, northing: null, easting: null, elevation: null, code: null, desc: null };
+  const patterns = {
+    id:       /^(point.?id|pt.?id|pointid|id|name|point|number|num|pt\.?no|no\.?)$/i,
+    northing: /^(northing|north|y|n|lat)$/i,
+    easting:  /^(easting|east|x|e|lon|long)$/i,
+    elevation:/^(elevation|elev|z|height|alt|altitude|hgt|ht|ht\.?)$/i,
+    code:     /^(code|type|symbol|sym|cat|category|feature)$/i,
+    desc:     /^(description|desc|note|notes|remark|remarks|label|comment|comments)$/i,
+  };
+  headers.forEach(h => {
+    for (const [field, pat] of Object.entries(patterns)) {
+      if (pat.test(h.trim()) && !mapping[field]) mapping[field] = h;
+    }
+  });
+  return mapping;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  KML / KMZ GENERATION
+// ═══════════════════════════════════════════════════════════════════
+
+const ICON_URL = 'http://maps.google.com/mapfiles/kml/shapes/placemark_circle.png';
+
+// KML color format is AABBGGRR (alpha, blue, green, red)
+const KML_COLORS = {
+  red:    'ff0000ff',
+  yellow: 'ff00ffff',
+  green:  'ff00ff00',
+  blue:   'ffff0000',
+  white:  'ffffffff',
+  pink:   'ffff00ff',
+};
+
+function buildPointLabel(point, labelOpts) {
+  const parts = [];
+  if (labelOpts.showId   && point.id)   parts.push(point.id);
+  if (labelOpts.showCode && point.code) parts.push(point.code);
+  if (labelOpts.showDesc && point.desc) parts.push(point.desc);
+  return parts.join(' | ') || point.id || 'Point';
+}
+
+function escXML(str) {
+  if (str == null) return '';
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function generateKML(points, labelOpts, iconColor, crsName) {
+  const kmlColor = KML_COLORS[iconColor] || KML_COLORS.red;
+  const now = new Date().toISOString();
+
+  let placemarks = '';
+  points.forEach(pt => {
+    const label = buildPointLabel(pt, labelOpts);
+    const elevVal = isNaN(parseFloat(pt.elevation)) ? 0 : parseFloat(pt.elevation);
+    placemarks += `
+    <Placemark>
+      <name>${escXML(label)}</name>
+      <styleUrl>#surveyPin</styleUrl>
+      <description><![CDATA[
+        <table style="font-family:sans-serif;font-size:13px;border-collapse:collapse;">
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Point ID</td><td style="padding:4px 0;">${escXML(pt.id)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Northing (orig)</td><td style="padding:4px 0;">${escXML(pt.northing)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Easting (orig)</td><td style="padding:4px 0;">${escXML(pt.easting)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Elevation</td><td style="padding:4px 0;">${escXML(pt.elevation)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Latitude</td><td style="padding:4px 0;">${pt.lat.toFixed(8)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Longitude</td><td style="padding:4px 0;">${pt.lon.toFixed(8)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Code</td><td style="padding:4px 0;">${escXML(pt.code)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Description</td><td style="padding:4px 0;">${escXML(pt.desc)}</td></tr>
+          <tr><td style="padding:4px 10px 4px 0;color:#666;font-weight:600;">Source CRS</td><td style="padding:4px 0;">${escXML(crsName)}</td></tr>
+        </table>
+      ]]></description>
+      <Point>
+        <altitudeMode>clampToGround</altitudeMode>
+        <coordinates>${pt.lon.toFixed(8)},${pt.lat.toFixed(8)},${elevVal}</coordinates>
+      </Point>
+    </Placemark>`;
+  });
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>Survey Points</name>
+    <description>Converted from ${escXML(crsName)} to WGS84 on ${now}</description>
+    <Style id="surveyPin">
+      <IconStyle>
+        <color>${kmlColor}</color>
+        <scale>1.0</scale>
+        <Icon><href>${ICON_URL}</href></Icon>
+        <hotSpot x="0.5" y="0.5" xunits="fraction" yunits="fraction"/>
+      </IconStyle>
+      <LabelStyle><scale>0.75</scale></LabelStyle>
+      <BalloonStyle>
+        <bgColor>ffffffff</bgColor>
+        <textColor>ff333333</textColor>
+      </BalloonStyle>
+    </Style>
+    <Folder>
+      <name>Survey Points (${points.length})</name>
+      <open>1</open>${placemarks}
+    </Folder>
+  </Document>
+</kml>`;
+}
+
+async function generateKMZ(kmlString) {
+  const zip = new JSZip();
+  zip.file('doc.kml', kmlString);
+  return await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+}
+
+// Convert a Blob to a base64 data URL
+function blobToDataURL(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+// Build a data URL from a plain-text string
+function textToDataURL(text, mimeType) {
+  // btoa on UTF-8 text needs this encoding step
+  const b64 = btoa(unescape(encodeURIComponent(text)));
+  return `data:${mimeType};base64,${b64}`;
+}
+
+// Add a persistent visible save link to the download section
+function addDownloadLink(dataURL, filename) {
+  const ext = filename.split('.').pop().toLowerCase();
+  const cls = { kmz: 'kmz', kml: 'kml', csv: 'csv' }[ext] || 'kml';
+  const icon = `<svg width="14" height="14" fill="none" stroke="white" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>`;
+  // Remove any existing link for the same file
+  const existing = document.querySelector(`[data-dl="${filename}"]`);
+  if (existing) existing.remove();
+  const a = document.createElement('a');
+  a.href = dataURL;
+  a.download = filename;
+  a.className = `dl-link ${cls}`;
+  a.setAttribute('data-dl', filename);
+  a.innerHTML = `${icon} Save ${filename}`;
+  document.getElementById('download-links').appendChild(a);
+  show('dl-links-wrap');
+}
+
+// Primary download function — works even from file:// pages
+async function triggerDownload(blobOrText, filename, mimeType) {
+  let dataURL;
+  if (blobOrText instanceof Blob) {
+    dataURL = await blobToDataURL(blobOrText);
+  } else {
+    dataURL = textToDataURL(blobOrText, mimeType);
+  }
+  // Always show a persistent clickable link (reliable fallback)
+  addDownloadLink(dataURL, filename);
+  // Also attempt programmatic download (appended to DOM — required by some browsers)
+  const a = document.createElement('a');
+  a.href = dataURL;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => { try { document.body.removeChild(a); } catch {} }, 300);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  APP STATE
+// ═══════════════════════════════════════════════════════════════════
+
+let state = {
+  rawText: null,
+  fileName: null,
+  parsed: null,         // { headers, rows }
+  hasHeaders: true,     // whether the file has a header row
+  colMap: {},           // { id, northing, easting, elevation, code, desc }
+  selectedCRS: null,    // { name, epsg }
+  convertedPoints: [],
+};
+
+// ═══════════════════════════════════════════════════════════════════
+//  UI HELPERS
+// ═══════════════════════════════════════════════════════════════════
+
+function show(id) { document.getElementById(id).classList.remove('section-hidden'); }
+function hide(id) { document.getElementById(id).classList.add('section-hidden'); }
+function setHTML(id, html) { document.getElementById(id).innerHTML = html; }
+
+function showAlert(containerId, type, msg) {
+  const icons = { error: '✕', success: '✓', info: 'ℹ' };
+  setHTML(containerId, `<div class="alert alert-${type}"><span>${icons[type]||'ℹ'}</span><span>${msg}</span></div>`);
+  show(containerId);
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 1 — FILE UPLOAD
+// ═══════════════════════════════════════════════════════════════════
+
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  const file = e.dataTransfer.files[0];
+  if (file) handleFile(file);
+});
+fileInput.addEventListener('change', e => { if (e.target.files[0]) handleFile(e.target.files[0]); });
+
+function handleFile(file) {
+  state.fileName = file.name;
+  const reader = new FileReader();
+  reader.onload = e => {
+    state.rawText = e.target.result;
+    processFile();
+  };
+  reader.readAsText(file);
+}
+
+function processFile() {
+  hide('parse-error');
+  try {
+    const parsed = parseCSV(state.rawText, state.hasHeaders);
+    state.parsed = parsed;
+
+    // Show file loaded badge
+    const statusEl = document.getElementById('file-status');
+    statusEl.innerHTML = `
+      <div class="file-loaded">
+        <svg width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z"/></svg>
+        <span>${state.fileName}</span>
+        <span class="file-info">${parsed.rows.length} rows · ${parsed.headers.length} columns · delimiter: "${parsed.delimiter === '\t' ? 'TAB' : parsed.delimiter}"</span>
+        <button class="clear-btn" onclick="clearFile()" title="Clear">✕</button>
+      </div>`;
+    show('file-status');
+
+    // Auto-detect or default columns
+    state.colMap = state.hasHeaders
+      ? autoDetectColumns(parsed.headers)
+      : defaultNoHeaderMapping(parsed.headers);
+    buildColMapping(parsed.headers, state.colMap, state.hasHeaders);
+    show('col-map-card');
+    show('crs-card');
+    show('style-card');
+    buildPreviewTable(parsed);
+    show('preview-card');
+  } catch (err) {
+    showAlert('parse-error', 'error', err.message);
+    show('parse-error');
+  }
+}
+
+function clearFile() {
+  state = { rawText: null, fileName: null, parsed: null, hasHeaders: true, colMap: {}, selectedCRS: null, convertedPoints: [] };
+  hide('file-status'); hide('col-map-card'); hide('crs-card'); hide('style-card'); hide('preview-card'); hide('download-card'); hide('parse-error');
+  document.getElementById('crs-search').value = '';
+  document.getElementById('crs-selected-info').classList.remove('show');
+  document.getElementById('btn-has-headers').classList.add('active');
+  document.getElementById('btn-no-headers').classList.remove('active');
+  fileInput.value = '';
+}
+
+// Toggle header mode and re-process the file
+function setHeaderMode(hasHeaders) {
+  state.hasHeaders = hasHeaders;
+  document.getElementById('btn-has-headers').classList.toggle('active',  hasHeaders);
+  document.getElementById('btn-no-headers').classList.toggle('active',  !hasHeaders);
+  if (state.rawText) processFile();
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 2 — COLUMN MAPPING
+// ═══════════════════════════════════════════════════════════════════
+
+const COL_FIELDS = [
+  { key: 'id',        label: 'Point ID',    required: true,  defaultCol: 1 },
+  { key: 'northing',  label: 'Northing',    required: true,  defaultCol: 2 },
+  { key: 'easting',   label: 'Easting',     required: true,  defaultCol: 3 },
+  { key: 'elevation', label: 'Elevation',   required: false, defaultCol: 4 },
+  { key: 'code',      label: 'Code',        required: false, defaultCol: 5 },
+  { key: 'desc',      label: 'Description', required: false, defaultCol: 6 },
+];
+
+// Default mapping when file has no headers: Point ID=col1, Northing=col2, etc.
+function defaultNoHeaderMapping(headers) {
+  const mapping = {};
+  COL_FIELDS.forEach(f => {
+    const colName = `Column ${f.defaultCol}`;
+    mapping[f.key] = headers.includes(colName) ? colName : null;
+  });
+  return mapping;
+}
+
+function buildColMapping(headers, detected, hasHeaders) {
+  const hintEl = document.getElementById('col-map-hint');
+  const grid   = document.getElementById('col-map-grid');
+
+  if (!hasHeaders) {
+    hintEl.innerHTML = `<strong>No-header mode:</strong> Defaulting to the standard survey column order —
+      <em>Column 1 = Point ID, Column 2 = Northing, Column 3 = Easting, Column 4 = Elevation, Column 5 = Code, Column 6 = Description.</em>
+      Change any dropdown below to override.`;
+    show('col-map-hint');
+  } else {
+    hide('col-map-hint');
+  }
+
+  const opts = ['(none)', ...headers].map(h => `<option value="${escXML(h)}">${escXML(h === '(none)' ? '— not in file —' : h)}</option>`).join('');
+  grid.innerHTML = COL_FIELDS.map(f => `
+    <div class="col-map-item form-group" style="margin-bottom:0">
+      <label>${f.label}${f.required ? ' <span class="col-required">*</span>' : ''}</label>
+      <select id="col-${f.key}" onchange="updateColMap()">
+        ${opts}
+      </select>
+    </div>`).join('');
+
+  // Set detected / default values
+  COL_FIELDS.forEach(f => {
+    const el = document.getElementById(`col-${f.key}`);
+    if (el && detected[f.key]) el.value = detected[f.key];
+  });
+}
+
+function updateColMap() {
+  COL_FIELDS.forEach(f => {
+    const el = document.getElementById(`col-${f.key}`);
+    if (el) state.colMap[f.key] = el.value === '(none)' ? null : el.value;
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 3 — CRS SELECTOR
+// ═══════════════════════════════════════════════════════════════════
+
+const crsSearch   = document.getElementById('crs-search');
+const crsDropdown = document.getElementById('crs-dropdown');
+const crsInfo     = document.getElementById('crs-selected-info');
+let hlIdx = -1;
+
+function filterCRS(query) {
+  if (!query) return CRS_LIST.slice(0, 20);
+  const q = query.toLowerCase();
+  // Check if pure number → EPSG match
+  if (/^\d+$/.test(query.trim())) {
+    return CRS_LIST.filter(c => String(c.epsg).startsWith(query.trim())).slice(0, 30);
+  }
+  return CRS_LIST.filter(c =>
+    c.name.toLowerCase().includes(q) ||
+    c.group.toLowerCase().includes(q) ||
+    c.search.includes(q) ||
+    String(c.epsg).includes(q)
+  ).slice(0, 40);
+}
+
+function renderDropdown(items) {
+  if (!items.length) {
+    crsDropdown.innerHTML = '<div class="crs-item"><span class="crs-name" style="color:var(--gray-500)">No results. Try typing an EPSG code like 32614.</span></div>';
+  } else {
+    crsDropdown.innerHTML = items.map((c, i) => `
+      <div class="crs-item" data-idx="${i}" data-epsg="${c.epsg}" onclick="selectCRS(${c.epsg})">
+        <div>
+          <div class="crs-name">${c.name}</div>
+          <div class="crs-group">${c.group}</div>
+        </div>
+        <span class="crs-epsg">EPSG:${c.epsg}</span>
+      </div>`).join('');
+  }
+  crsDropdown.classList.add('open');
+  hlIdx = -1;
+}
+
+crsSearch.addEventListener('input', () => {
+  const q = crsSearch.value.trim();
+  if (!q) { crsDropdown.classList.remove('open'); return; }
+  const items = filterCRS(q);
+  renderDropdown(items);
+});
+
+crsSearch.addEventListener('focus', () => {
+  if (crsSearch.value.trim()) renderDropdown(filterCRS(crsSearch.value.trim()));
+});
+
+crsSearch.addEventListener('keydown', e => {
+  const items = crsDropdown.querySelectorAll('.crs-item[data-epsg]');
+  if (e.key === 'ArrowDown') { e.preventDefault(); hlIdx = Math.min(hlIdx+1, items.length-1); highlightItem(items); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); hlIdx = Math.max(hlIdx-1, 0); highlightItem(items); }
+  else if (e.key === 'Enter' && hlIdx >= 0) { e.preventDefault(); items[hlIdx].click(); }
+  else if (e.key === 'Escape') crsDropdown.classList.remove('open');
+});
+
+function highlightItem(items) {
+  items.forEach((el, i) => el.classList.toggle('highlighted', i === hlIdx));
+  if (items[hlIdx]) items[hlIdx].scrollIntoView({ block: 'nearest' });
+}
+
+document.addEventListener('click', e => {
+  if (!e.target.closest('.crs-container')) crsDropdown.classList.remove('open');
+});
+
+function selectCRS(epsg) {
+  const crs = CRS_LIST.find(c => c.epsg === epsg);
+  if (!crs) return;
+  state.selectedCRS = crs;
+  crsSearch.value = `${crs.name}  (EPSG:${crs.epsg})`;
+  crsDropdown.classList.remove('open');
+  crsInfo.textContent = `✓ Selected: ${crs.name} · EPSG:${crs.epsg} · ${crs.group}`;
+  crsInfo.classList.add('show');
+  document.getElementById('coords-note').style.display = 'block';
+}
+
+function applyManualProj4() {
+  const raw = (document.getElementById('manual-proj4').value || '').trim();
+  const statusEl = document.getElementById('manual-proj4-status');
+  if (!raw || !raw.startsWith('+proj=')) {
+    statusEl.innerHTML = '<span style="color:#dc2626;">✕ Invalid — must start with +proj= (e.g. +proj=lcc +lat_0=… )</span>';
+    return;
+  }
+  // Register with a synthetic EPSG code and mark as selected
+  const syntheticEpsg = 999999;
+  projCache[syntheticEpsg] = raw;
+  state.selectedCRS = { name: 'Manual proj4 string', epsg: syntheticEpsg, group: 'Custom' };
+  proj4.defs(`EPSG:${syntheticEpsg}`, raw);
+  statusEl.innerHTML = '<span style="color:var(--green);">✓ proj4 string applied. Click Convert Coordinates to proceed.</span>';
+  crsInfo.textContent = `✓ Custom proj4 string applied`;
+  crsInfo.classList.add('show');
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 4 — LABEL / STYLE
+// ═══════════════════════════════════════════════════════════════════
+
+// Checkbox style sync
+document.querySelectorAll('.check-group input[type="checkbox"]').forEach(cb => {
+  cb.addEventListener('change', () => cb.closest('.check-group').classList.toggle('checked', cb.checked));
+});
+
+// Swatch selection
+let selectedColor = 'red';
+document.querySelectorAll('.swatch').forEach(sw => {
+  sw.addEventListener('click', () => {
+    document.querySelectorAll('.swatch').forEach(s => s.classList.remove('selected'));
+    sw.classList.add('selected');
+    selectedColor = sw.dataset.color;
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 5 — PREVIEW TABLE
+// ═══════════════════════════════════════════════════════════════════
+
+function buildPreviewTable(parsed) {
+  const MAX_ROWS = 8;
+  const thead = document.getElementById('preview-thead');
+  const tbody = document.getElementById('preview-tbody');
+  const rowCount = document.getElementById('row-count');
+
+  thead.innerHTML = `<tr>${parsed.headers.map(h => `<th>${escXML(h)}</th>`).join('')}</tr>`;
+  const displayRows = parsed.rows.slice(0, MAX_ROWS);
+  tbody.innerHTML = displayRows.map(row =>
+    `<tr>${parsed.headers.map(h => `<td>${escXML(row[h] || '')}</td>`).join('')}</tr>`
+  ).join('');
+
+  rowCount.textContent = `${parsed.rows.length} data rows detected${parsed.rows.length > MAX_ROWS ? ` (showing first ${MAX_ROWS})` : ''} · ${parsed.headers.length} columns`;
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 5 — CONVERT
+// ═══════════════════════════════════════════════════════════════════
+
+document.getElementById('btn-convert').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-convert');
+  const statusEl = document.getElementById('convert-status');
+
+  // Validate
+  updateColMap();
+  const cm = state.colMap;
+  if (!cm.northing || !cm.easting) {
+    statusEl.innerHTML = '<div class="alert alert-error">✕ Please map the Northing and Easting columns in Step 2.</div>';
+    return;
+  }
+  if (!state.selectedCRS) {
+    statusEl.innerHTML = '<div class="alert alert-error">✕ Please select a coordinate system in Step 3.</div>';
+    return;
+  }
+
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> Converting…';
+  statusEl.innerHTML = '<div class="alert alert-info">ℹ Fetching coordinate system definition…</div>';
+
+  try {
+    const projDef = await getCRSDef(state.selectedCRS.epsg);
+    proj4.defs(`EPSG:${state.selectedCRS.epsg}`, projDef);
+
+    statusEl.innerHTML = '<div class="alert alert-info">ℹ Converting coordinates…</div>';
+
+    const points = [];
+    let errors = 0;
+    for (const row of state.parsed.rows) {
+      try {
+        const E = parseFloat(row[cm.easting]);
+        const N = parseFloat(row[cm.northing]);
+        if (isNaN(E) || isNaN(N)) { errors++; continue; }
+
+        const [lon, lat] = proj4(`EPSG:${state.selectedCRS.epsg}`, 'WGS84', [E, N]);
+        points.push({
+          id:        cm.id        ? (row[cm.id]        || '') : '',
+          northing:  row[cm.northing] || '',
+          easting:   row[cm.easting]  || '',
+          elevation: cm.elevation ? (row[cm.elevation] || '0') : '0',
+          code:      cm.code      ? (row[cm.code]      || '') : '',
+          desc:      cm.desc      ? (row[cm.desc]      || '') : '',
+          lat, lon,
+        });
+      } catch { errors++; }
+    }
+
+    if (!points.length) throw new Error('No points could be converted. Check your column mapping and coordinate system selection.');
+
+    state.convertedPoints = points;
+
+    // Show result table
+    buildResultTable(points);
+    show('download-card');
+
+    const errMsg = errors > 0 ? ` (${errors} rows skipped due to invalid coordinates)` : '';
+    statusEl.innerHTML = `<div class="alert alert-success">✓ Successfully converted ${points.length} points to WGS84${errMsg}.</div>`;
+    document.getElementById('converted-summary').innerHTML =
+      `<div class="alert alert-success">✓ <strong>${points.length} points</strong> converted from <strong>${state.selectedCRS.name}</strong> → WGS84. Ready to download.</div>`;
+
+    document.getElementById('download-card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  } catch (err) {
+    statusEl.innerHTML = `<div class="alert alert-error">✕ ${err.message}</div>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99"/></svg> Convert Coordinates`;
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════
+//  RESULT TABLE
+// ═══════════════════════════════════════════════════════════════════
+
+function buildResultTable(points) {
+  const MAX = 10;
+  const thead = document.getElementById('result-thead');
+  const tbody = document.getElementById('result-tbody');
+  thead.innerHTML = `<tr>
+    <th>Point ID</th><th>Northing (orig)</th><th>Easting (orig)</th>
+    <th>Elevation</th><th>Latitude (WGS84)</th><th>Longitude (WGS84)</th>
+    <th>Code</th><th>Description</th>
+  </tr>`;
+  tbody.innerHTML = points.slice(0, MAX).map(pt => `<tr>
+    <td>${escXML(pt.id)}</td>
+    <td>${escXML(pt.northing)}</td>
+    <td>${escXML(pt.easting)}</td>
+    <td>${escXML(pt.elevation)}</td>
+    <td><span class="badge-col">${pt.lat.toFixed(6)}</span></td>
+    <td><span class="badge-col">${pt.lon.toFixed(6)}</span></td>
+    <td>${escXML(pt.code)}</td>
+    <td>${escXML(pt.desc)}</td>
+  </tr>`).join('');
+  if (points.length > MAX) {
+    tbody.innerHTML += `<tr><td colspan="8" style="color:var(--gray-500);text-align:center;padding:10px;">… and ${points.length - MAX} more rows</td></tr>`;
+  }
+}
+
+// ═══════════════════════════════════════════════════════════════════
+//  STEP 6 — DOWNLOAD
+// ═══════════════════════════════════════════════════════════════════
+
+function getLabelOpts() {
+  return {
+    showId:   document.getElementById('lbl-id').checked,
+    showCode: document.getElementById('lbl-code').checked,
+    showDesc: document.getElementById('lbl-desc').checked,
+  };
+}
+
+function getBaseName() {
+  return (state.fileName || 'survey-points').replace(/\.[^.]+$/, '');
+}
+
+const SVG_DL = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5M16.5 12 12 16.5m0 0L7.5 12m4.5 4.5V3"/></svg>`;
+
+document.getElementById('btn-kmz').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-kmz');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Packaging…';
+  try {
+    const kml = generateKML(state.convertedPoints, getLabelOpts(), selectedColor, state.selectedCRS.name);
+    const kmz = await generateKMZ(kml);
+    await triggerDownload(kmz, `${getBaseName()}.kmz`, 'application/vnd.google-earth.kmz');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `${SVG_DL} Generate KMZ (Google Earth)`;
+  }
+});
+
+document.getElementById('btn-kml').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-kml');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Building…';
+  try {
+    const kml = generateKML(state.convertedPoints, getLabelOpts(), selectedColor, state.selectedCRS.name);
+    await triggerDownload(kml, `${getBaseName()}.kml`, 'application/vnd.google-earth.kml+xml');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `${SVG_DL} Generate KML`;
+  }
+});
+
+document.getElementById('btn-csv-out').addEventListener('click', async () => {
+  const btn = document.getElementById('btn-csv-out');
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Building…';
+  try {
+    const rows = [
+      ['PointID','Northing_orig','Easting_orig','Elevation','Latitude_WGS84','Longitude_WGS84','Code','Description'],
+      ...state.convertedPoints.map(pt => [pt.id, pt.northing, pt.easting, pt.elevation, pt.lat.toFixed(8), pt.lon.toFixed(8), pt.code, pt.desc])
+    ];
+    const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g,'""')}"`).join(',')).join('\r\n');
+    await triggerDownload(csv, `${getBaseName()}_wgs84.csv`, 'text/csv');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = `${SVG_DL} Generate CSV (with Lat/Lon)`;
+  }
+});
+
+</script>
+</body>
+</html>
